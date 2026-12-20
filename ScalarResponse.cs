@@ -1,7 +1,8 @@
-﻿namespace AdoNetReflector
+namespace AdoNetReflector
 {
     public class ScalarResponse<T> : AdoNetResponse
     {
-        public T Data { get; set; }
+        /// <summary>The first column of the first row, converted to <typeparamref name="T"/>; default when NULL or no rows.</summary>
+        public T Data { get; set; } = default!;
     }
 }

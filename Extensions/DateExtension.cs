@@ -72,7 +72,7 @@ namespace AdoNetReflector.Extensions
             }
 
             res = date.Replace(monthName, newMonthName);
-            res = month != 6 || month != 7 ? res : res.Replace("I", "İ");
+            res = month is 6 or 7 ? res.Replace("I", "İ") : res;
             return res;
         }
 

@@ -134,7 +134,7 @@ namespace AdoNetReflector.Extensions
                 }
 
             }
-            object[] values = new object[props.Count];
+            object?[] values = new object?[props.Count];
             foreach (T item in data)
             {
                 for (int i = 0; i < values.Length; i++)

@@ -1,222 +1,175 @@
-﻿using AdoNetReflector.Abstract;
+using AdoNetReflector.Abstract;
 using AdoNetReflector.DbHelper;
-using AdoNetReflector.Extensions;
+using AdoNetReflector.Helpers;
+using Microsoft.Data.SqlClient;
 using System.Data;
-using System.Data.SqlClient;
 
 namespace AdoNetReflector.Concrete
 {
     public class AdoNetService : IAdoNetService
     {
+        internal const string ReturnValueParameterName = "@return_value";
+
         private readonly DBSettings settings;
+
         public AdoNetService(DBSettings settings)
         {
-            this.settings = settings;
+            this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
         }
 
         public NonQueryRespnose ExecuteNonQueryProc(string procName, List<SqlParameter>? parameters = null)
         {
-            NonQueryRespnose resp = new();
-            using (SqlConnection con = new (settings.ConnectionString))
-            using (var cmd = new SqlCommand(procName, con) { CommandType = CommandType.StoredProcedure })
+            var resp = new NonQueryRespnose();
+            using var con = new SqlConnection(settings.ConnectionString);
+            using var cmd = CreateCommand(con, procName, parameters, out var retval);
+            try
             {
-                try
-                {
-                    if (parameters == null) parameters = Extension.InitSqlParams();
-
-
-                    parameters.AddRetval("@return_value");
-                    cmd.Parameters.AddRange(parameters.ToArray());
-
-
-                    con.Open();
-
-                    cmd.ExecuteNonQuery();
-                    resp.ReturnValueSql = (int?)cmd.Parameters["@return_value"]?.Value ?? 0;
-                }
-                catch (Exception )
-                {
-                    //resp.ReturnValueSql = -1;
-                    //resp.Message = ex.Message;
-                    throw ;
-
-                }
-                finally
-                {
-                    con.Close();
-                }
-
+                con.Open();
+                cmd.ExecuteNonQuery();
+                resp.ReturnValueSql = ReadReturnValue(retval);
+            }
+            finally
+            {
+                cmd.Parameters.Clear();
             }
             return resp;
         }
 
-        public async Task<NonQueryRespnose> ExecuteNonQueryProcAsync(string procName, List<SqlParameter>? parameters = null)
+        public async Task<NonQueryRespnose> ExecuteNonQueryProcAsync(string procName, List<SqlParameter>? parameters = null, CancellationToken cancellationToken = default)
         {
-            NonQueryRespnose resp = new  ();
-            using (SqlConnection con = new (settings.ConnectionString))
-            using (var cmd = new SqlCommand(procName, con) { CommandType = CommandType.StoredProcedure })
+            var resp = new NonQueryRespnose();
+            await using var con = new SqlConnection(settings.ConnectionString);
+            await using var cmd = CreateCommand(con, procName, parameters, out var retval);
+            try
             {
-                try
-                {
-                    if (parameters == null) parameters = Extension.InitSqlParams();
-
-
-                    parameters.AddRetval("@return_value");
-                    cmd.Parameters.AddRange(parameters.ToArray());
-
-
-                    await con.OpenAsync();
-
-                    await cmd.ExecuteNonQueryAsync();
-                    resp.ReturnValueSql = (int?)cmd.Parameters["@return_value"]?.Value ?? 0;
-                }
-                catch (Exception )
-                {
-                    //resp.ReturnValueSql = -1;
-                    //resp.Message = ex.Message;
-                    throw ;
-
-                }
-                finally
-                {
-                    con.Close();
-                }
-
+                await con.OpenAsync(cancellationToken).ConfigureAwait(false);
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                resp.ReturnValueSql = ReadReturnValue(retval);
+            }
+            finally
+            {
+                cmd.Parameters.Clear();
             }
             return resp;
         }
 
         public ReaderResponse<T> ExecuteReader<T>(string procName, List<SqlParameter>? parameters = null) where T : class
         {
-            ReaderResponse<T> result = new ReaderResponse<T>();
-            using (SqlConnection con = new SqlConnection(settings.ConnectionString))
-            using (var cmd = new SqlCommand(procName, con) { CommandType = CommandType.StoredProcedure })
+            var result = new ReaderResponse<T>();
+            using var con = new SqlConnection(settings.ConnectionString);
+            using var cmd = CreateCommand(con, procName, parameters, out var retval);
+            try
             {
-                try
+                con.Open();
+                using (var dr = cmd.ExecuteReader())
                 {
-                    if (parameters == null) parameters = Extension.InitSqlParams();
-
-
-                    parameters.AddRetval("@return_value");
-                    cmd.Parameters.AddRange(parameters.ToArray());
-
-                    con.Open();
-
-
-                    SqlDataReader dr = cmd.ExecuteReader();
                     result.Data = dr.LoadClassFromSQLDataReader<T>();
-                    result.ReturnValueSql = (int?)cmd.Parameters["@return_value"]?.Value ?? 0;
                 }
-                catch (Exception )
-                {
-                    //result.ReturnValueSql = -1;
-                    //result.Message = ex.Message;
-                    throw ;
-                }
-                finally
-                {
-                    con.Close();
-                }
-
+                // Return and output parameters are only populated once the reader is closed.
+                result.ReturnValueSql = ReadReturnValue(retval);
             }
-            return result;
-        }
-
-        public async Task<ReaderResponse<T>> ExecuteReaderAsync<T>(string procName, List<SqlParameter>? parameters = null)where T : class
-        {
-            ReaderResponse<T> result = new ReaderResponse<T>();
-            using (SqlConnection con = new SqlConnection(settings.ConnectionString))
-            using (var cmd = new SqlCommand(procName, con) { CommandType = CommandType.StoredProcedure })
+            finally
             {
-                try
-                {
-                    if (parameters == null) parameters = Extension.InitSqlParams();
-
-
-                    parameters.AddRetval("@return_value");
-                    cmd.Parameters.AddRange(parameters.ToArray());
-
-                    con.Open();
-
-
-                    SqlDataReader dr = await cmd.ExecuteReaderAsync();
-                    result.Data = await dr.LoadClassFromSQLDataReaderAsync<T>();
-                    result.ReturnValueSql = (int?)cmd.Parameters["@return_value"]?.Value ?? 0;
-                }
-                catch (Exception )
-                {
-                    //result.ReturnValueSql = -1;
-                    //result.Message = ex.Message;
-                    throw ;
-
-                }
-                finally
-                {
-                    con.Close();
-                }
-
+                cmd.Parameters.Clear();
             }
             return result;
         }
 
-        public ScalarResponse<T> ExecuteScalar<T>(string funcName, List<SqlParameter>? parameters = null)
+        public async Task<ReaderResponse<T>> ExecuteReaderAsync<T>(string procName, List<SqlParameter>? parameters = null, CancellationToken cancellationToken = default) where T : class
         {
-            ScalarResponse<T> result = new ScalarResponse<T>();
-            using (SqlConnection con = new SqlConnection(settings.ConnectionString))
-            using (var cmd = new SqlCommand(funcName, con) { CommandType = CommandType.StoredProcedure })
+            var result = new ReaderResponse<T>();
+            await using var con = new SqlConnection(settings.ConnectionString);
+            await using var cmd = CreateCommand(con, procName, parameters, out var retval);
+            try
             {
-                try
+                await con.OpenAsync(cancellationToken).ConfigureAwait(false);
+                await using (var dr = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    con.Open();
-                    if (parameters != null)
-                        cmd.Parameters.AddRange(parameters.ToArray());
-                    result.Data = (T)(cmd.ExecuteScalar());
-
-
+                    result.Data = await dr.LoadClassFromSQLDataReaderAsync<T>(cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception )
-                {
-                    //result.Message = ex.Message;
-                    //result.Data= null;
-                    throw ;
-                }
-                finally
-                {
-                    con.Close();
-                }
-
+                // Return and output parameters are only populated once the reader is closed.
+                result.ReturnValueSql = ReadReturnValue(retval);
+            }
+            finally
+            {
+                cmd.Parameters.Clear();
             }
             return result;
         }
 
-        public async Task<ScalarResponse<T>> ExecuteScalarAsync<T>(string funcName, List<SqlParameter>? parameters = null) where T : class
+        public ScalarResponse<T> ExecuteScalar<T>(string procName, List<SqlParameter>? parameters = null)
         {
-            ScalarResponse<T> result = new ScalarResponse<T>();
-            using (SqlConnection con = new (settings.ConnectionString))
-            using (var cmd = new SqlCommand(funcName, con) { CommandType = CommandType.StoredProcedure })
+            var result = new ScalarResponse<T>();
+            using var con = new SqlConnection(settings.ConnectionString);
+            using var cmd = CreateCommand(con, procName, parameters, out var retval);
+            try
             {
-                try
-                {
-                    await con.OpenAsync();
-                    if (parameters != null)
-                        cmd.Parameters.AddRange(parameters.ToArray());
-                    result.Data = (T)await cmd.ExecuteScalarAsync();
-
-
-                }
-                catch (Exception )
-                {
-                    //result.Message = ex.Message;
-                    //result.Data = null;
-                    throw ;
-                }
-                finally
-                {
-                    con.Close();
-                }
-
+                con.Open();
+                result.Data = ValueConverter.ConvertTo<T>(cmd.ExecuteScalar());
+                result.ReturnValueSql = ReadReturnValue(retval);
+            }
+            finally
+            {
+                cmd.Parameters.Clear();
             }
             return result;
         }
+
+        public async Task<ScalarResponse<T>> ExecuteScalarAsync<T>(string procName, List<SqlParameter>? parameters = null, CancellationToken cancellationToken = default)
+        {
+            var result = new ScalarResponse<T>();
+            await using var con = new SqlConnection(settings.ConnectionString);
+            await using var cmd = CreateCommand(con, procName, parameters, out var retval);
+            try
+            {
+                await con.OpenAsync(cancellationToken).ConfigureAwait(false);
+                var value = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                result.Data = ValueConverter.ConvertTo<T>(value);
+                result.ReturnValueSql = ReadReturnValue(retval);
+            }
+            finally
+            {
+                cmd.Parameters.Clear();
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Builds a stored-procedure command. The caller's list is never modified: the return-value
+        /// parameter is added to the command only, and the caller's parameters are detached again in
+        /// <c>finally</c> (via <c>Parameters.Clear()</c>) so the same list can be reused for later calls.
+        /// Output parameter values stay readable on the caller's own <see cref="SqlParameter"/> objects.
+        /// </summary>
+        internal static SqlCommand CreateCommand(SqlConnection con, string procName, List<SqlParameter>? parameters, out SqlParameter retval)
+        {
+            if (string.IsNullOrWhiteSpace(procName))
+                throw new ArgumentException("Procedure name is required.", nameof(procName));
+
+            var cmd = new SqlCommand(procName, con) { CommandType = CommandType.StoredProcedure };
+
+            SqlParameter? existing = null;
+            if (parameters != null)
+            {
+                foreach (var p in parameters)
+                {
+                    if (p.Direction == ParameterDirection.ReturnValue)
+                        existing ??= p;
+                    cmd.Parameters.Add(p);
+                }
+            }
+
+            if (existing != null)
+            {
+                retval = existing;
+            }
+            else
+            {
+                retval = new SqlParameter(ReturnValueParameterName, SqlDbType.Int) { Direction = ParameterDirection.ReturnValue };
+                cmd.Parameters.Add(retval);
+            }
+            return cmd;
+        }
+
+        private static int? ReadReturnValue(SqlParameter retval) => retval.Value is int i ? i : 0;
     }
 }
